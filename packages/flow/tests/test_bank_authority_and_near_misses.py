@@ -206,3 +206,51 @@ def test_near_misses_sit_on_the_signed_chain_and_in_the_payers_bundle_but_not_th
     assert r["ok"], r["problems"]
     operator = b.build("whl_1", p.proposal_id, role="operator", requester_ref="opr_1")
     assert not any(r["record_type"] == "near_miss" for r in operator["records"])
+
+
+# --- a decline can only tighten (security review, 30 Nov 2026) -------------------------------------------
+
+from gap_flow.flow import tightened_by_decline  # noqa: E402
+
+
+def _rep(status, per=None, rem=None):
+    r = {"status": status}
+    if per is not None:
+        r["per_payment_max"] = inr(per).to_json()
+    if rem is not None:
+        r["remaining"] = inr(rem).to_json()
+    return r
+
+
+@pytest.mark.parametrize("prev_status", ["revoked", "suspended", "expired"])
+def test_a_limit_decline_never_reopens_a_closed_mandate(prev_status):
+    out = tightened_by_decline(_rep(prev_status), "mandate_limit_exceeded", inr(19000))
+    assert out["status"] == prev_status
+
+
+def test_a_limit_decline_keeps_the_banks_limits_and_lowers_the_room_below_the_attempt():
+    out = tightened_by_decline(_rep("active", per=50000, rem=40000), "mandate_limit_exceeded", inr(19000))
+    assert out == {"status": "active", "per_payment_max": inr(50000), "remaining": inr(18999)}
+
+
+def test_a_limit_decline_never_raises_a_lower_room():
+    out = tightened_by_decline(_rep("active", rem=100), "mandate_limit_exceeded", inr(19000))
+    assert out["remaining"] == inr(100)
+
+
+def test_a_revoke_decline_keeps_the_limits_it_does_not_know_about():
+    out = tightened_by_decline(_rep("active", per=50000), "mandate_revoked", inr(19000))
+    assert out == {"status": "revoked", "per_payment_max": inr(50000), "remaining": None}
+
+
+def test_after_a_limit_decline_the_same_payment_is_refused_here_first(w):
+    w.flow.report_mandate("whl_1", "xx:upi", "mrc_shop", status="active", per_payment_max=inr(50000))
+    w.merchant.add_cart("cart-1", LINES)
+    w.merchant.script = ["decline:mandate_limit_exceeded"]
+    w.approve(w.propose(w.request(rail_id="xx:upi")))
+    rep = w.flow.mandate("whl_1", "xx:upi", "mrc_shop")
+    assert rep["per_payment_max"] == inr(50000).to_json() and rep["remaining"] == inr(18999).to_json()
+    w.clock.advance(timedelta(minutes=11))
+    w.merchant.add_cart("cart-2", LINES)
+    p2 = w.propose(w.request("cart-2", "i-2", rail_id="xx:upi"))
+    assert failing(p2) == {"sys.rail_mandate_remaining"} and w.merchant.place_calls == 1

@@ -159,6 +159,22 @@ def load_pending(d: dict) -> "Pending":
 ACTIVE = ("awaiting_approval", "notice", "executing")
 
 
+def tightened_by_decline(prev: dict | None, decline_code: str, attempted: Money) -> dict:
+    """What a mandate decline tells us, merged with the last report so it can only tighten (04 §1.1). A decline is a
+    lower-trust signal than the bank's own report: it never reopens a closed mandate and never drops a limit. A limit
+    decline proves the room left is below what was attempted, so `remaining` becomes at most one minor unit less."""
+    revealed = MANDATE_DECLINES[decline_code]
+    prev_status = prev["status"] if prev else "active"
+    status = prev_status if prev_status != "active" else revealed
+    per_payment_max = Money.from_json(prev["per_payment_max"]) if prev and "per_payment_max" in prev else None
+    remaining = Money.from_json(prev["remaining"]) if prev and "remaining" in prev else None
+    if decline_code == "mandate_limit_exceeded":
+        below = Money(max(attempted.amount_minor - 1, 0), attempted.currency)
+        if remaining is None or remaining.currency != below.currency or below.amount_minor < remaining.amount_minor:
+            remaining = below
+    return {"status": status, "per_payment_max": per_payment_max, "remaining": remaining}
+
+
 class Flow:
     """Working state (pending proposals, prior intents, the duplicate window) lives in a Store: in memory by default,
     or Postgres (gap_state.PgStore) so several host processes share it and any of them can restart (19 §12)."""
@@ -681,8 +697,9 @@ class Flow:
         if res.outcome == "failure":  # a definitive decline from the merchant
             self.money.release(p.wheel_id, det2.determination_id, Signal("merchant", "declined"))
             if res.decline_code in MANDATE_DECLINES:  # the payer's bank refused what this layer allowed (04 §1.1)
-                self._record_mandate(p.wheel_id, det2.rail_id, req.merchant_ref, status=MANDATE_DECLINES[res.decline_code],
-                                     source="rail_decline")
+                prev = self.mandate(p.wheel_id, det2.rail_id, req.merchant_ref)
+                self._record_mandate(p.wheel_id, det2.rail_id, req.merchant_ref, source="rail_decline",
+                                     **tightened_by_decline(prev, res.decline_code, body.total))
                 self._near_miss(p, det2.determination_id, passed=self._passed(kind) + ["authorisation"], caught_at="rail",
                                 caught_by="rail", reasons=[res.decline_code])
         else:
