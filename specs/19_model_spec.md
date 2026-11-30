@@ -28,7 +28,7 @@
 | `Window` | `{kind: calendar_month | calendar_week | calendar_day | rolling, tz: IANA name, length?: Duration}`; `length` only for `rolling` | `{"kind":"calendar_month","tz":"Etc/UTC"}` |
 | `WindowId` | the window instance a time falls in: `2026-10` (month), `2026-W41` (week), `2026-10-09` (day), or the rolling start `Timestamp` | `2026-10` |
 
-**ID prefixes:** `whl` wheel, `spk` spoke, `rul` rule, `evt` wheel event, `rcp` authority receipt, `prp` proposal, `det` determination, `res` resolution, `pst` posting, `txg` posting group, `exa` execution attempt, `swp` sweep, `fnd` finding, `bnd` evidence bundle, `rls` release, `key` key log entry, `chl` challenge, `asr` assertion, `clr` caller, `enr` enrolment, `rcv` recovery, `pyr` payer, `opr` operator, `mrc` merchant ref, `dst` destination ref, `prf` profile record, `ntc` notice.
+**ID prefixes:** `whl` wheel, `spk` spoke, `rul` rule, `evt` wheel event, `rcp` authority receipt, `prp` proposal, `det` determination, `res` resolution, `pst` posting, `txg` posting group, `exa` execution attempt, `swp` sweep, `fnd` finding, `bnd` evidence bundle, `rls` release, `key` key log entry, `chl` challenge, `asr` assertion, `clr` caller, `enr` enrolment, `rcv` recovery, `pyr` payer, `opr` operator, `mrc` merchant ref, `dst` destination ref, `prf` profile record, `ntc` notice, `mdt` rail mandate report, `nmi` near miss.
 
 ### 1.3 Canonical form
 
@@ -242,7 +242,7 @@ ProposalProof {
 
 ### 4.2 System clauses
 Failing clauses not written by an operator or payer use `author = system` and these `rule_id`s:
-`sys.no_spoke`, `sys.spoke_inactive`, `sys.spoke_expired`, `sys.caller_not_bound`, `sys.caller_assurance`, `sys.proof_invalid`, `sys.proof_stale`, `sys.nonce_reused`, `sys.unmodelled_attribute`, `sys.intent_conflict`, `sys.cap_exceeded`, `sys.budget_exceeded`, `sys.open_finding`, `sys.recovery_pending`, `sys.drift`, `sys.no_rail` (no live permitted rail), `sys.rail_not_offered` (a fact says the merchant does not accept the chosen rail; found by the Phase 5 simulation), `sys.usage_unknown` (a usage figure the evaluator needs was not supplied; never assumed zero).
+`sys.no_spoke`, `sys.spoke_inactive`, `sys.spoke_expired`, `sys.caller_not_bound`, `sys.caller_assurance`, `sys.proof_invalid`, `sys.proof_stale`, `sys.nonce_reused`, `sys.unmodelled_attribute`, `sys.intent_conflict`, `sys.cap_exceeded`, `sys.budget_exceeded`, `sys.open_finding`, `sys.recovery_pending`, `sys.drift`, `sys.no_rail` (no live permitted rail), `sys.rail_not_offered` (a fact says the merchant does not accept the chosen rail; found by the Phase 5 simulation), `sys.usage_unknown` (a usage figure the evaluator needs was not supplied; never assumed zero). `sys.rail_mandate_inactive`, `sys.rail_mandate_per_payment`, `sys.rail_mandate_remaining` (the payer's bank reported the mandate behind the chosen rail as not active, or with less room than this payment; `04` §1.1, added 30 Nov 2026).
 
 **Evaluation semantics fixed while building Phase 2 (12 Oct):**
 - **Validity:** `valid_from ≤ at < valid_until` (the end is exclusive).

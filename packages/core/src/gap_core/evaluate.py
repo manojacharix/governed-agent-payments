@@ -116,6 +116,7 @@ class Determination:
     fetched_hash: str | None = None
     duplicate_of: str | None = None
     duplicate_window_s: int = 0
+    observations: tuple[str, ...] = ()  # rules with effect "observe" that fired: proceed, but flag for review (02 §2)
 
     def to_record(self) -> dict:
         """The ledger record body (19 §5.2), before chain link and signature."""
@@ -133,6 +134,8 @@ class Determination:
             v = getattr(self, k)
             if v is not None:
                 rec[k] = v
+        if self.observations:  # absent when empty, so records without observations keep their bytes
+            rec["observations"] = list(self.observations)
         return rec
 
 
@@ -152,6 +155,7 @@ class _Ctx:
         self.inp = inp
         self.failing: dict[tuple, FailingClause] = {}
         self.clarify: set[str] = set()
+        self.observe: set[str] = set()
         self.tap_reasons: list[str] = []
 
     def fail(self, rule_id: str, dimension: str, author: str) -> None:
@@ -216,6 +220,9 @@ def evaluate(inp: EvaluationInput) -> Determination | Repeat | IntentConflict:
 
     # Step 7: caps and budgets (worst case for silent repeats, 03 §3)
     _budget(inp, chain, mode, ctx)
+
+    # Step 7b: the rail's own mandate, held by the payer's bank (04 §1.1). Facts can only block.
+    _rail_mandate(inp, chain, rail, mode, ctx)
 
     # Stage 2: what was authorised must still be what is there
     fetched = None
@@ -447,6 +454,8 @@ def _check(rule: Rule, owner: str, inp: EvaluationInput, ctx: _Ctx, rail: RailPr
                 ctx.rule_fail(rule)
             elif c["effect"] == "force_explicit_tap":
                 ctx.tap(f"rule:{rule.rule_id}")
+            elif c["effect"] == "observe":
+                ctx.observe.add(rule.rule_id)  # never changes the outcome: the action proceeds and is flagged for review
             else:
                 ctx.clarify.add(rule.rule_id)
 
@@ -551,6 +560,31 @@ def _budget(inp: EvaluationInput, chain: list[Spoke], mode: str, ctx: _Ctx) -> N
         ctx.sys("sys.budget_exceeded")
 
 
+MANDATE_STATUSES = ("active", "suspended", "revoked", "expired")
+
+
+def mandate_fact(rail_id: str, field: str) -> str:
+    """Fact names for a rail mandate held at the payer's bank: status, per_payment_max, remaining (04 §1.1)."""
+    return f"rail.mandate.{rail_id}.{field}"
+
+
+def _rail_mandate(inp: EvaluationInput, chain: list[Spoke], rail: RailProfile | None, mode: str, ctx: _Ctx) -> None:
+    """The bank holds its own copy of the payer's limits and its own revoke switch. When the host reports them, a
+    payment the bank would refuse is refused here first, before the payer is asked. Any source may block; an absent
+    fact passes, because the bank still checks at the rail. Not overridable: an override cannot move the bank."""
+    if rail is None:
+        return
+    facts, total = inp.facts, inp.proposal.body.total
+    amount = total if mode == "explicit_tap" else _worst_case(chain[-1], total)
+    st = facts.get(mandate_fact(rail.rail_id, "status"))
+    if st is not None and st.value != "active":
+        ctx.fail("sys.rail_mandate_inactive", "payment_method", "system")
+    for field, rule_id in (("per_payment_max", "sys.rail_mandate_per_payment"), ("remaining", "sys.rail_mandate_remaining")):
+        f = facts.get(mandate_fact(rail.rail_id, field))
+        if f is not None and (not isinstance(f.value, Money) or not _le(amount, f.value)):
+            ctx.fail(rule_id, "payment_method", "system")
+
+
 def _drift(inp: EvaluationInput, spoke: Spoke, mode: str, rail: RailProfile | None, fetched: str | None, ctx: _Ctx) -> None:
     body = inp.proposal.body
     if mode == "explicit_tap":
@@ -581,4 +615,5 @@ def _finish(inp, ctx, ph, outcome, rail, chosen_by, fetched, *, mode, set_by, du
         evaluated_at=inp.at, versions=dict(inp.versions), rail_id=rail.rail_id if rail else None, rail_chosen_by=chosen_by,
         amount_binding=rail.amount_binding if rail else None, presented_hash=presented, fetched_hash=fetched,
         duplicate_of=duplicate_of, duplicate_window_s=inp.params.duplicate_window_s,
+        observations=tuple(sorted(ctx.observe)),
     )

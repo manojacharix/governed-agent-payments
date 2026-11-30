@@ -29,7 +29,7 @@ Status: `v0.2.0`, not in production. Every merchant is a test fake and no real m
 | **Deny** | `refuse` (every failing clause, attributed) or `no_authority` | Overrides exist only for payer-authored clauses, one payment at a time, under payer authentication; operator and jurisdiction clauses are never overridable |
 | **Escalate** | `allow` with approval mode `explicit_tap`, or `clarify` | The human is the **payer** on their own Trusted Surface, not a reviewer at the institution. Agents never authorise (invariant 7). An unanswered request resolves as `expired` |
 | **Auto-Execute** | `allow` with approval mode `silent_with_notice` | Only for a spoke with a standing-instruction binding, and only when `approval.silent.preconditions` are met by verified facts. Strictest approval mode wins across every layer |
-| **Observe** | **No equivalent** | An action either needs the payer or it does not; there is no "proceed but flag for review" outcome. Near misses are not recorded |
+| **Observe** | `allow` carrying `observations` (since 30 Nov 2026) | Not a separate outcome: a conditions rule with effect `observe` lists itself on the Determination and the action proceeds; the review queue lists it. Near misses (a payment stopped after passing an earlier checkpoint) are signed `near_miss` records (`specs/06_evidence.md` §4.1) |
 
 ## Two places the layers differ on purpose
 
@@ -43,7 +43,7 @@ SAFR stops at execution and hands over to the rail's own rules. This layer keeps
 
 ## What SAFR covers that this layer does not
 
-- An **Observe** outcome and structured near-miss records.
+- Observe as a distinct **outcome** (here it is a flag on `allow`), and a review workflow on top of the review queue.
 - Institutional **escalation operations**: reviewer capacity, review timeouts that default to block or to a senior reviewer, reviewer authority.
 - Choosing the **authoritative registry** when an agent is registered in several (an institution's, a payment network's, an inter-institutional directory).
 - Actions other than paying a merchant: trading, credit, claims, filings, transfers, bill payments.

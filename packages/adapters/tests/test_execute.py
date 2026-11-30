@@ -175,7 +175,15 @@ def test_error_after_create_is_found_not_retried(ex):
 def test_decline_is_a_failure(ex):
     det, _ = authorised("in:upi_intent")
     res = ex.execute(WHEEL, det, "cart-1", "dst_home", UPI, merchant("b", script=["decline"]), PAYER)
-    assert res.outcome == "failure"
+    assert res.outcome == "failure" and res.decline_code is None
+    assert "decline_code" not in res.attempts[-1]
+
+
+def test_a_decline_carries_the_rails_reason_onto_the_signed_attempt(ex):
+    det, _ = authorised("in:upi_intent")
+    res = ex.execute(WHEEL, det, "cart-1", "dst_home", UPI, merchant("b", script=["decline:mandate_revoked"]), PAYER)
+    assert res.outcome == "failure" and res.decline_code == "mandate_revoked"
+    assert res.attempts[-1]["decline_code"] == "mandate_revoked"
 
 
 # --- into money in flight -------------------------------------------------------------------------

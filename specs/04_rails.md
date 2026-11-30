@@ -36,6 +36,16 @@ The profile is one more layer in the decision: **strictest wins**. A rail with `
 
 Concrete rail profiles belong to jurisdiction mappings (`../jurisdictions/`), not to this spec.
 
+### 1.1 Rail mandates held at the payer's bank (added 30 Nov 2026)
+
+On a mandate rail (`authentication = human_at_setup`, e.g. an Open Banking variable recurring payment) the payer's bank holds **its own copy** of the payer's limits and its own revoke switch. The bank is a second payer-side authority the layer does not control. Three rules keep the two in step:
+
+1. **Reports.** The host records what the bank says as a signed `rail_mandate` record on the wheel's chain: `event_id (mdt_), rail_id, merchant_ref, status (active|suspended|revoked|expired), per_payment_max?, remaining?, source, reported_at`. The latest report per rail and merchant wins.
+2. **Facts that only block.** Each evaluation receives the latest report as facts `rail.mandate.<rail_id>.status | per_payment_max | remaining` (source `rail`, never verified). Step 7b (`02`) refuses with `sys.rail_mandate_inactive`, `sys.rail_mandate_per_payment` or `sys.rail_mandate_remaining`, authored by the system and **not overridable** (an override cannot move the bank). Silent repeats are checked at their worst case. An absent report passes, because the bank still checks at the rail.
+3. **Declines with a reason.** An adapter may return a `decline_code`. The codes `mandate_limit_exceeded | mandate_revoked | mandate_expired | mandate_suspended` mean the bank refused what the layer allowed: the code is written onto the `ExecutionAttempt`, the hold is released, a `rail_mandate` report with `source = rail_decline` is recorded, and a `near_miss` is recorded (`06` §4.1). A decline code comes through the merchant's adapter, so it is a lower-trust signal and **can only tighten**: the new report carries forward the previous report's limits, never reopens a mandate the last report closed, and after `mandate_limit_exceeded` sets `remaining` to at most one minor unit below the amount attempted. Only the bank's own report can loosen anything.
+
+A mandate revoked at the bank **closes that rail for that merchant**. It never suspends a spoke or changes a rule: only the payer changes their own authority (`01` §5). Proposals already awaiting the payer are refused at Stage 2, which re-runs with fresh facts.
+
 ---
 
 ## 2. Choosing the rail
@@ -95,3 +105,4 @@ After the core specs are implemented and verified:
 | D3 | AP2 v0.2 adapter after the core; ACP mapping only |
 | D4 | `ExecutionAttempt`; prove no order before retry; never auto-switch |
 | D5 | Rail profiles declare `amount_binding`; the check-to-placement gap on `not_bound` rails is closed by mandatory post-execution reconciliation, and stated in evidence (approved 9 Oct) |
+| D6 | The payer's bank is a second authority on mandate rails: its reports are recorded and only block; a mandate decline is a near miss; a bank-side revoke closes the rail, never the spoke (30 Nov 2026, pending review) |

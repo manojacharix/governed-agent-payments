@@ -20,6 +20,7 @@
 | 5 Duplicate | New `intent_id` + same merchant + same cart hash within `decision.duplicate_window` → force `explicit_tap` | No |
 | 6 Approval mode | Strictest wins across layers, rail profile and facts | No |
 | 7 Budget | Cap and ancestor budgets (holds: `03`) | No |
+| 7b Rail mandate | The bank's own status and limits for the chosen rail, when reported (`04` §1.1); only blocks, not overridable | No |
 | 8 Determination | Signed; every failing clause listed | – |
 
 ### Stage 2: at authorisation (or silent execution)
@@ -35,6 +36,8 @@
 **Outcomes:** `allow` (with approval mode and setter) · `clarify` (ambiguous fields) · `refuse` (every failing clause with author and `overridable`) · `no_authority`.
 
 **Resolutions (separate record):** `pending` · `approved` · `approved_with_override` · `edited` · `declined` · `expired` · `proceeded_on_silence` · `superseded`.
+
+**Observations:** a conditions rule (dimension 12) with effect `observe` never changes the outcome or the approval mode. When it holds, its `rule_id` is listed in the Determination's `observations`: the action proceeds and is flagged for review (the review queue lists observed decisions and near misses, `06` §4.1). An unverified fact may raise an observation, since an observation adds no permission.
 
 **Overrides:** `overridable` is true only for payer-authored clauses. An override covers one payment, requires `auth.strength.override` on a Trusted Surface, presents exactly what is overridden, and is recorded as `approved_with_override` listing the clauses. It never changes a rule.
 
@@ -67,6 +70,7 @@ determination_id, proposal_id, intent_id, proposal_hash, spoke_id, stage (propos
 outcome, approval_mode + set_by, failing_clauses [{rule_id, dimension, author, overridable}],
 clarify_fields, facts_hash, fact_refs [...], presented_hash / fetched_hash,
 rail_id + rail_chosen_by, duplicate_check, versions {wheel, spoke, tier0, mapping, evaluator},
+observations [rule_id] (present only when non-empty),
 evaluated_at (injected), links, signature
 ```
 
@@ -95,3 +99,4 @@ evaluated_at (injected), links, signature
 | D3 | Authorisation binds to the presented hash; any change → re-present; silent follows the instruction's tolerance |
 | D4 | `intent_id` required; same ID + same payload returns the original, same ID + different payload is `intent_conflict` (approved 9 Oct); content guard; layer-computed slot IDs |
 | D5 | Unverified inputs only add caution; confidence below the threshold → clarify |
+| D6 | `observe` effect: proceed and flag, never more or less permissive; rail mandate facts as step 7b (30 Nov 2026, pending review) |

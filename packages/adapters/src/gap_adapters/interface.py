@@ -12,6 +12,10 @@ from gap_core.money import Money
 from gap_core.proposal import CartLine, Fee
 
 OUTCOMES = ("success", "failure", "unknown", "awaiting_payer")
+# Why a rail refused, when the refusal came from the payer's own mandate at the bank (04 §1.1). A decline with one of
+# these codes means the layer allowed a payment the payer's bank would not: a near miss, recorded as one.
+MANDATE_DECLINES = {"mandate_limit_exceeded": "active", "mandate_revoked": "revoked", "mandate_expired": "expired",
+                    "mandate_suspended": "suspended"}  # {decline code: the mandate status it reveals}
 
 
 @dataclass(frozen=True)
@@ -48,6 +52,7 @@ class PlaceResult:
     status: str
     merchant_order_ref: str | None = None
     handoff: str | None = None  # e.g. a rail redirect the payer must complete
+    decline_code: str | None = None  # a rail's reason for a decline, e.g. one of MANDATE_DECLINES
 
 
 @dataclass(frozen=True)
