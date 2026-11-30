@@ -50,6 +50,7 @@ class ExecutionResult:
     attempts: list = field(default_factory=list)
     handoff: str | None = None
     needs_reconciliation: bool = False
+    decline_code: str | None = None  # the rail's reason, when it gave one (04 §1.1)
 
 
 def idempotency_key(determination_id: str) -> str:
@@ -76,7 +77,8 @@ class Executor:
             if not (auth.no_auth_rail_ok or silent_ok):
                 raise ExecutionRefused(f"{rail.rail_id} has no authentication: needs auth.strength.no_auth_rail or a standing instruction")
 
-    def _record(self, wheel_id, det, rail, adapter_id, n, key, request_hash, status, outcome, order_ref, started, retry_of) -> dict:
+    def _record(self, wheel_id, det, rail, adapter_id, n, key, request_hash, status, outcome, order_ref, started, retry_of,
+                decline_code=None) -> dict:
         aid = new_id("exa", clock=self.clock, rng=self.rng)
         body = {
             "record_type": "execution_attempt", "attempt_id": aid, "determination_id": det.determination_id,
@@ -88,6 +90,8 @@ class Executor:
             body["merchant_order_ref"] = order_ref
         if retry_of:
             body["retry_of"] = retry_of
+        if decline_code:
+            body["decline_code"] = decline_code
         return self.ledger.append(wheel_id, body, self.signer, record_id=aid)
 
     def _find(self, adapter: MerchantAdapter, cart_ref: str, key: str, since) -> tuple[OrderView | None, bool]:
@@ -131,11 +135,12 @@ class Executor:
                     continue
                 return ExecutionResult("unknown", None, None, attempts, needs_reconciliation=True)
             outcome = info.outcomes.get(res.status, "unknown")
+            decline = res.decline_code if outcome == "failure" else None
             attempts.append(self._record(wheel_id, det, rail, info.adapter_id, n, key, request_hash, res.status, outcome,
-                                         res.merchant_order_ref, started, retry_of))
+                                         res.merchant_order_ref, started, retry_of, decline))
             order = adapter.get_order(res.merchant_order_ref) if res.merchant_order_ref else None
             result = self._result(outcome, order, attempts, rail)
-            result.handoff = res.handoff
+            result.handoff, result.decline_code = res.handoff, decline
             return result
         return ExecutionResult("unknown", None, None, attempts, needs_reconciliation=True)
 

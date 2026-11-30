@@ -85,7 +85,7 @@ Every power an agent can exercise must be one of these. The infrastructure defin
 | 9 | Time | validity (required); permitted and excluded time windows |
 | 10 | Approval mode | `explicit_tap` / `silent_with_notice` |
 | 11 | Destination | permitted delivery or payee destinations; quarantine rules for new ones |
-| 12 | Conditions on facts | predicates over injected facts (e.g. account age, success rate, dispute state, notice-delivery confirmation, payer context) |
+| 12 | Conditions on facts | predicates over injected facts (e.g. account age, success rate, dispute state, notice-delivery confirmation, payer context); effect `block`, `force_explicit_tap`, `clarify` or `observe` (proceed and flag, `02` §2) |
 | 13 | Extras | optional additions to an order or payment (e.g. gratuities, discounts, instructions to the merchant): **denied unless a rule allows** |
 | 14 | Currency / geography | per jurisdiction |
 

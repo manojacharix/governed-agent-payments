@@ -15,13 +15,13 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 
 from gap_adapters.execute import Authorisation, ExecutionRefused, ExecutionResult, Executor
-from gap_adapters.interface import MerchantError
+from gap_adapters.interface import MANDATE_DECLINES, MerchantError
 from gap_core.canonical import CanonicalError
 from gap_core.authority import Caller, Spoke, Wheel
 from gap_core.clock import Clock
 from gap_core.codec import decode, encode
-from gap_core.evaluate import (Determination, EvaluationInput, IntentConflict, PriorIntent, RecentProposal, Repeat, Usage,
-                               can_override, evaluate)
+from gap_core.evaluate import (MANDATE_STATUSES, Determination, EvaluationInput, IntentConflict, PriorIntent, RecentProposal, Repeat,
+                               Usage, can_override, evaluate, mandate_fact)
 from gap_core.facts import Fact, FactSet
 from gap_core.hashing import hash_value
 from gap_core.ids import new_id
@@ -275,10 +275,86 @@ class Flow:
             Fact("findings.open_on_spoke", self.recon.open_tap_findings_by_spoke(dep.wheel.wheel_id).get(req.spoke_id, 0), "host", True, "injected"),
             Fact("recovery.pending", self.identity.recovery_pending(dep.wheel.payer_ref), "host", True, "injected"),
         ]
+        host += self._mandate_facts(dep, req.merchant_ref)
         for source in dep.fact_sources:
             host += list(source(req))
         names = {f.name for f in host + list(extra)}
         return FactSet([f for f in req.facts if f.name not in names] + host + list(extra))
+
+    # --- the rail's own mandate (04 §1.1) ---------------------------------------------------------
+
+    @atomic(lambda self, a: self._payer_of_wheel(a["wheel_id"]))
+    def report_mandate(self, wheel_id: str, rail_id: str, merchant_ref: str, *, status: str, per_payment_max: Money | None = None,
+                       remaining: Money | None = None, source: str = "rail") -> dict:
+        """What the payer's bank says about the mandate behind a rail: its status and the limits it holds. Recorded on the
+        wheel's chain; later evaluations read the latest report as facts that can only block. A mandate revoked at the
+        bank closes that rail for that merchant. It never changes the payer's own rules: only the payer does that."""
+        return self._record_mandate(wheel_id, rail_id, merchant_ref, status=status, per_payment_max=per_payment_max,
+                                    remaining=remaining, source=source)
+
+    def _record_mandate(self, wheel_id: str, rail_id: str, merchant_ref: str, *, status: str, per_payment_max: Money | None = None,
+                        remaining: Money | None = None, source: str = "rail") -> dict:
+        dep = self.deployments[wheel_id]
+        if rail_id not in dep.ctx["rails"]:
+            raise FlowError(f"unknown rail {rail_id!r}")
+        if status not in MANDATE_STATUSES:
+            raise FlowError(f"unknown mandate status {status!r}")
+        for name, m in (("per_payment_max", per_payment_max), ("remaining", remaining)):
+            if m is not None and not isinstance(m, Money):
+                raise FlowError(f"{name} must be Money")
+        eid = new_id("mdt", clock=self.clock, rng=self.rng)
+        body = {"record_type": "rail_mandate", "event_id": eid, "rail_id": rail_id, "merchant_ref": merchant_ref, "status": status,
+                "source": source, "reported_at": format_ts(self.clock.now())}
+        if per_payment_max is not None:
+            body["per_payment_max"] = per_payment_max.to_json()
+        if remaining is not None:
+            body["remaining"] = remaining.to_json()
+        return self.ledger.append(wheel_id, body, self.signer, record_id=eid)
+
+    def mandate(self, wheel_id: str, rail_id: str, merchant_ref: str) -> dict | None:
+        """The latest report for one rail and merchant, or None if the bank has never been heard from."""
+        recs = [r for r in self.ledger.records(wheel_id, "rail_mandate") if r["rail_id"] == rail_id and r["merchant_ref"] == merchant_ref]
+        return recs[-1] if recs else None
+
+    def _mandate_facts(self, dep: Deployment, merchant_ref: str) -> list[Fact]:
+        latest: dict[str, dict] = {}
+        for r in self.ledger.records(dep.wheel.wheel_id, "rail_mandate"):
+            if r["merchant_ref"] == merchant_ref:
+                latest[r["rail_id"]] = r
+        out = []
+        for rail_id, r in sorted(latest.items()):
+            # Reported by the rail, captured by the host: they only add caution, so they are never marked verified.
+            out.append(Fact(mandate_fact(rail_id, "status"), r["status"], "rail", False, "capturer_signed", r["event_id"]))
+            for name in ("per_payment_max", "remaining"):
+                if name in r:
+                    out.append(Fact(mandate_fact(rail_id, name), Money.from_json(r[name]), "rail", False, "capturer_signed", r["event_id"]))
+        return out
+
+    # --- near misses (06 §5) ------------------------------------------------------------------
+
+    def _near_miss(self, p: Pending, det_id: str, *, passed: list[str], caught_at: str, caught_by: str, reasons: list[str],
+                   detail: str = "") -> dict:
+        """A payment that passed at least one checkpoint and was stopped at a later one. Recorded so the payment that
+        almost went wrong leaves a trace, not only the one that did."""
+        nid = new_id("nmi", clock=self.clock, rng=self.rng)
+        body = {"record_type": "near_miss", "near_miss_id": nid, "proposal_id": p.proposal_id, "determination_id": det_id,
+                "spoke_id": p.request.spoke_id, "passed": passed, "caught_at": caught_at, "caught_by": caught_by,
+                "reasons": sorted(set(reasons)), "recorded_at": format_ts(self.clock.now())}
+        if detail:
+            body["detail"] = detail[:200]
+        return self.ledger.append(p.wheel_id, body, self.signer, record_id=nid)
+
+    def review_queue(self, wheel_id: str) -> dict:
+        """Everything a reviewer should look at that did not need the payer: near misses, and allowed decisions that a
+        rule with effect "observe" flagged."""
+        recs = self.ledger.records(wheel_id)
+        return {"near_misses": [r for r in recs if r["record_type"] == "near_miss"],
+                "observed": [r for r in recs if r["record_type"] == "determination" and r.get("observations")]}
+
+    @staticmethod
+    def _passed(kind: str) -> list[str]:
+        return ["evaluation", {"approved": "payer_approval", "approved_with_override": "payer_override",
+                               "proceeded_on_silence": "notice"}.get(kind, kind)]
 
     def _body(self, dep: Deployment, req: ProposalRequest) -> tuple[ProposalBody, object]:
         """The host captures the cart itself (02 step 1). Anything the merchant returns that the model cannot hold is a
@@ -464,6 +540,9 @@ class Flow:
         p = self._get(proposal_id, "awaiting_approval", "notice")
         info = self._verify(p, assertion, "decline")
         self._resolve(p, p.determination.determination_id, "declined", "payer", self._record_assertion(p, info, "decline"))
+        if p.status == "notice":  # a silent repeat the rules let through, stopped by the payer during its notice
+            self._near_miss(p, p.determination.determination_id, passed=["evaluation"], caught_at="notice", caught_by="payer",
+                            reasons=["payer_declined_in_notice"])
         p.status = "declined"
         return p
 
@@ -558,6 +637,8 @@ class Flow:
             p.status = "awaiting_approval"  # silence no longer allowed (e.g. notice not delivered): fall back to a tap
             return p
         if not ok:
+            self._near_miss(p, det2.determination_id, passed=self._passed(kind), caught_at="authorisation", caught_by="layer",
+                            reasons=[c.rule_id for c in det2.failing_clauses] + list(det2.clarify_fields))
             if any(c.rule_id == "sys.drift" for c in det2.failing_clauses):
                 new = self._repropose(p.wheel_id, replace(req, intent_id=f"{req.intent_id}:re{len(p.events)}"))
                 self._resolve(p, det2.determination_id, "superseded", "system", superseded_by=getattr(new, "proposal_id", None))
@@ -591,12 +672,19 @@ class Flow:
             if rail is None:
                 raise ExecutionRefused("no rail")
             res = self.executor.execute(p.wheel_id, det2, req.cart_ref, req.destination_ref, rail, dep.adapters[req.adapter_id], auth)
-        except ExecutionRefused:
+        except ExecutionRefused as e:
             self.money.release(p.wheel_id, det2.determination_id, Signal("reconciliation", "not-executed"))
+            self._near_miss(p, det2.determination_id, passed=self._passed(kind) + ["authorisation"], caught_at="execution_guard",
+                            caught_by="layer", reasons=["sys.execution_refused"], detail=str(e))
             p.status = "failed"
             return p
         if res.outcome == "failure":  # a definitive decline from the merchant
             self.money.release(p.wheel_id, det2.determination_id, Signal("merchant", "declined"))
+            if res.decline_code in MANDATE_DECLINES:  # the payer's bank refused what this layer allowed (04 §1.1)
+                self._record_mandate(p.wheel_id, det2.rail_id, req.merchant_ref, status=MANDATE_DECLINES[res.decline_code],
+                                     source="rail_decline")
+                self._near_miss(p, det2.determination_id, passed=self._passed(kind) + ["authorisation"], caught_at="rail",
+                                caught_by="rail", reasons=[res.decline_code])
         else:
             self.recon.sweep(p.wheel_id, dep.adapters, dep.bank, trigger="event")
         p.status, p.result = "executed", res

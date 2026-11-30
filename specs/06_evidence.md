@@ -76,6 +76,26 @@ divergence {primary: category, contributing: [category], step_refs: [record ids]
 - **Fuller disclosure** requires payer consent or a lawful demand; the basis is recorded.
 - **Every release is logged:** `release_id, requester_role, requester_ref, scope, basis (default|consent|lawful_demand), released_at, pack_hash, signature`.
 
+### 4.1 Near misses (added 30 Nov 2026)
+
+A **near miss** is a payment that passed at least one checkpoint and was stopped at a later one. It leaves a signed `near_miss` record on the wheel's chain, so the payment that almost went wrong is evidence too, not only the one that did:
+
+```
+near_miss_id (nmi_), proposal_id, determination_id (the decision that caught it), spoke_id,
+passed [evaluation | payer_approval | payer_override | notice | authorisation],
+caught_at (authorisation | notice | execution_guard | rail), caught_by (layer | payer | rail),
+reasons [rule_id or decline code], detail?, recorded_at
+```
+
+| Caught at | When |
+|---|---|
+| `authorisation` | Stage 2 refused after the payer approved or the notice ran: drift, a revoked mandate, a cap reached meanwhile |
+| `notice` | The payer declined a silent repeat during its notice |
+| `execution_guard` | The executor's guards refused after authorisation (`04` §3) |
+| `rail` | The payer's bank declined for a mandate reason (`04` §1.1) |
+
+A refusal at Stage 1 is an ordinary refusal, not a near miss. Near misses are disclosed to the payer and the regulator by default, never to the operator, merchant or rail. The review queue lists near misses and Determinations carrying `observations` (`02` §2).
+
 ---
 
 ## 5. Retention and erasure
@@ -106,3 +126,4 @@ divergence {primary: category, contributing: [category], step_refs: [record ids]
 | D2 | Role-scoped disclosure; others' data as commitments; fuller disclosure by consent or lawful demand; releases logged |
 | D3 | Retention hold for minimum evidence, then automatic shred at `evidence.retention` or dispute close |
 | D4 | One primary divergence plus ordered contributing categories; steps and roles, never liability (approved 9 Oct) |
+| D5 | Near misses are signed records with where they passed and where they were caught; payer and regulator scope (30 Nov 2026, pending review) |

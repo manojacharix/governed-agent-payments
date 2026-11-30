@@ -24,8 +24,10 @@ from gap_profile.store import ProfileStore, Shredded
 
 ROLES = ("payer", "operator", "merchant", "rail", "regulator")
 SCOPE = {  # 06 §4: what each requester sees by default
-    "payer": {"proposal", "determination", "surface_assertion", "resolution", "posting", "execution_attempt", "finding", "sweep"},
-    "regulator": {"proposal", "determination", "surface_assertion", "resolution", "posting", "execution_attempt", "finding", "sweep"},
+    "payer": {"proposal", "determination", "surface_assertion", "resolution", "posting", "execution_attempt", "finding", "sweep",
+              "near_miss"},
+    "regulator": {"proposal", "determination", "surface_assertion", "resolution", "posting", "execution_attempt", "finding", "sweep",
+                  "near_miss"},
     "operator": {"determination", "resolution"},
     "merchant": {"resolution"},
     "rail": {"resolution", "execution_attempt", "posting"},
@@ -47,7 +49,8 @@ def evaluator_digest() -> str:
 
 
 def related(records: list[dict], proposal_id: str) -> list[dict]:
-    """Every record about one proposal: its decisions, the payer's assertions, resolutions, money, execution, findings."""
+    """Every record about one proposal: its decisions, the payer's assertions, resolutions, money, execution, findings,
+    near misses."""
     dets = {r["determination_id"] for r in records if r["record_type"] == "determination" and r.get("proposal_id") == proposal_id}
     res = [r for r in records if r["record_type"] == "resolution" and r.get("proposal_id") == proposal_id]
     asr = {r.get("assertion_id") for r in res}
@@ -58,7 +61,8 @@ def related(records: list[dict], proposal_id: str) -> list[dict]:
         if ((t == "proposal" and r["proposal_id"] == proposal_id) or (t == "determination" and r["determination_id"] in dets)
                 or r in res or (t == "surface_assertion" and r["assertion_id"] in asr)
                 or (t == "posting" and r["payment_ref"] in dets) or (t == "execution_attempt" and r["determination_id"] in dets)
-                or (t == "finding" and r["finding_id"] in fnd) or (t == "sweep" and set(r.get("finding_ids", [])) & fnd)):
+                or (t == "finding" and r["finding_id"] in fnd) or (t == "sweep" and set(r.get("finding_ids", [])) & fnd)
+                or (t == "near_miss" and r["proposal_id"] == proposal_id)):
             out.append(r)
     return out
 

@@ -6,7 +6,7 @@ fake-b: immediate placement, one flat fee, ignores idempotency keys (a blind ret
         supports cancel, complete history.
 
 Both take a script of behaviours for place(): "ok", "timeout_after_create", "timeout_before_create",
-"decline", "overcharge:<minor units>", "error:<CODE>" (raised before creating), "error_after_create:<CODE>",
+"decline", "decline:<code>" (a decline with the rail's reason), "overcharge:<minor units>", "error:<CODE>" (raised before creating), "error_after_create:<CODE>",
 "processing" (an unknown status), "substitute" (delivers a different item than approved).
 """
 
@@ -116,8 +116,9 @@ class FakeMerchant:
             raise MerchantTimeout()
         if step.startswith("error:"):
             raise MerchantError(step.split(":", 1)[1])
-        if step == "decline":
-            return PlaceResult("FAILED" if self.shape == "a" else "error")
+        if step == "decline" or step.startswith("decline:"):
+            code = step.split(":", 1)[1] if ":" in step else None
+            return PlaceResult("FAILED" if self.shape == "a" else "error", decline_code=code)
         if step == "processing":
             o = self._create(cart_ref, idempotency_key, "PROCESSING" if self.shape == "a" else "processing")
             return PlaceResult(o.status, o.merchant_order_ref)

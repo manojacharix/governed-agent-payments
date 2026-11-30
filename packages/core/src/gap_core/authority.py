@@ -120,7 +120,7 @@ CONSTRAINTS = {
     "time": {"allow": _time_spans, "exclude": _time_spans},
     "approval_mode": {"at_most": lambda v: v in ("explicit_tap", "silent_with_notice")},
     "destination": {"allow": _STR_LIST, "quarantine_new": _POS_INT},
-    "conditions": {"when": lambda v: isinstance(v, dict), "effect": lambda v: v in ("block", "force_explicit_tap", "clarify")},
+    "conditions": {"when": lambda v: isinstance(v, dict), "effect": lambda v: v in ("block", "force_explicit_tap", "clarify", "observe")},
     "extras": {"allow": _extras},
     "currency_geography": {"allow_currencies": _STR_LIST, "allow_jurisdictions": _STR_LIST},
 }
