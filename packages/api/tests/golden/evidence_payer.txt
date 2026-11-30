@@ -31,5 +31,6 @@ Timeline
 
 Facts the decision used, and who vouches for them
   findings.open_on_spoke                   injected         verified source
+  merchant.honours_amount_ceiling          capturer_signed  verified source
   merchant.rails_offered                   capturer_signed  verified source
   recovery.pending                         injected         verified source

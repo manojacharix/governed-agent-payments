@@ -15,7 +15,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 
 from gap_adapters.execute import Authorisation, ExecutionRefused, ExecutionResult, Executor
-from gap_adapters.interface import MANDATE_DECLINES, MerchantError
+from gap_adapters.interface import CEILING_DECLINE, MANDATE_DECLINES, MerchantError
 from gap_core.canonical import CanonicalError
 from gap_core.authority import Caller, Spoke, Wheel
 from gap_core.clock import Clock
@@ -288,6 +288,7 @@ class Flow:
         adapter = dep.adapters[req.adapter_id]
         host = [
             Fact("merchant.rails_offered", adapter.describe().rails_offered, "host", True, "capturer_signed"),
+            Fact("merchant.honours_amount_ceiling", adapter.describe().honours_amount_ceiling, "host", True, "capturer_signed"),
             Fact("findings.open_on_spoke", self.recon.open_tap_findings_by_spoke(dep.wheel.wheel_id).get(req.spoke_id, 0), "host", True, "injected"),
             Fact("recovery.pending", self.identity.recovery_pending(dep.wheel.payer_ref), "host", True, "injected"),
         ]
@@ -687,7 +688,8 @@ class Flow:
         try:
             if rail is None:
                 raise ExecutionRefused("no rail")
-            res = self.executor.execute(p.wheel_id, det2, req.cart_ref, req.destination_ref, rail, dep.adapters[req.adapter_id], auth)
+            res = self.executor.execute(p.wheel_id, det2, req.cart_ref, req.destination_ref, rail, dep.adapters[req.adapter_id], auth,
+                                        ceiling=amount)  # the held amount: what this decision authorised, at most
         except ExecutionRefused as e:
             self.money.release(p.wheel_id, det2.determination_id, Signal("reconciliation", "not-executed"))
             self._near_miss(p, det2.determination_id, passed=self._passed(kind) + ["authorisation"], caught_at="execution_guard",
@@ -702,6 +704,9 @@ class Flow:
                                      **tightened_by_decline(prev, res.decline_code, body.total))
                 self._near_miss(p, det2.determination_id, passed=self._passed(kind) + ["authorisation"], caught_at="rail",
                                 caught_by="rail", reasons=[res.decline_code])
+            elif res.decline_code == CEILING_DECLINE:  # the adapter refused to charge more than was authorised (04 §1.2)
+                self._near_miss(p, det2.determination_id, passed=self._passed(kind) + ["authorisation"], caught_at="placement",
+                                caught_by="adapter", reasons=[CEILING_DECLINE])
         else:
             self.recon.sweep(p.wheel_id, dep.adapters, dep.bank, trigger="event")
         p.status, p.result = "executed", res

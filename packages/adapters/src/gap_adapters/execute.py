@@ -53,6 +53,11 @@ class ExecutionResult:
     decline_code: str | None = None  # the rail's reason, when it gave one (04 §1.1)
 
 
+def unbound_mandate(rail: RailProfile) -> bool:
+    """A mandate rail (authorised once at setup) whose amount is not bound at the rail, e.g. Open Banking VRP."""
+    return rail.authentication == "human_at_setup" and rail.amount_binding == "not_bound"
+
+
 def idempotency_key(determination_id: str) -> str:
     """One key per decision, the same on every attempt, so merchants that honour keys deduplicate retries."""
     return hash_value({"determination_id": determination_id})
@@ -78,7 +83,7 @@ class Executor:
                 raise ExecutionRefused(f"{rail.rail_id} has no authentication: needs auth.strength.no_auth_rail or a standing instruction")
 
     def _record(self, wheel_id, det, rail, adapter_id, n, key, request_hash, status, outcome, order_ref, started, retry_of,
-                decline_code=None) -> dict:
+                decline_code=None, ceiling=None) -> dict:
         aid = new_id("exa", clock=self.clock, rng=self.rng)
         body = {
             "record_type": "execution_attempt", "attempt_id": aid, "determination_id": det.determination_id,
@@ -92,6 +97,8 @@ class Executor:
             body["retry_of"] = retry_of
         if decline_code:
             body["decline_code"] = decline_code
+        if ceiling is not None:
+            body["amount_ceiling"] = ceiling.to_json()
         return self.ledger.append(wheel_id, body, self.signer, record_id=aid)
 
     def _find(self, adapter: MerchantAdapter, cart_ref: str, key: str, since) -> tuple[OrderView | None, bool]:
@@ -104,8 +111,12 @@ class Executor:
         return None, cov.complete
 
     def execute(self, wheel_id: str, det: Determination, cart_ref: str, destination_ref: str, rail: RailProfile,
-                adapter: MerchantAdapter, auth: Authorisation) -> ExecutionResult:
+                adapter: MerchantAdapter, auth: Authorisation, ceiling: Money | None = None) -> ExecutionResult:
+        """ceiling: the most this decision authorised (the approved total, or a silent repeat's worst case). It is
+        passed to the adapter on every placement; an adapter that honours it cannot charge more (04 §1.2)."""
         self._guard(det, rail, adapter, auth)
+        if unbound_mandate(rail) and det.approval_mode == "silent_with_notice" and not (ceiling and adapter.describe().honours_amount_ceiling):
+            raise ExecutionRefused(f"{rail.rail_id} binds no amount: a silent payment needs an adapter that honours the ceiling")
         info = adapter.describe()
         key = idempotency_key(det.determination_id)
         request_hash = hash_value({"cart_ref": cart_ref, "rail_id": rail.rail_id, "destination_ref": destination_ref,
@@ -117,18 +128,19 @@ class Executor:
         for n in range(1, max_retries + 2):
             started = self.clock.now()
             try:
-                res = adapter.place(cart_ref, rail.rail_id, key, destination_ref)
+                res = adapter.place(cart_ref, rail.rail_id, key, destination_ref, amount_ceiling=ceiling)
             except (MerchantTimeout, MerchantError) as e:
                 code = e.code if isinstance(e, MerchantError) else "TIMEOUT"
                 found, absent = self._find(adapter, cart_ref, key, first_start - timedelta(seconds=1))
                 if found is not None:  # the order exists after all: never place a second one
                     outcome = info.outcomes.get(found.status, "unknown")
                     attempts.append(self._record(wheel_id, det, rail, info.adapter_id, n, key, request_hash, f"{code}+FOUND_IN_HISTORY",
-                                                 outcome, found.merchant_order_ref, started, retry_of))
+                                                 outcome, found.merchant_order_ref, started, retry_of, ceiling=ceiling))
                     return self._result(outcome, found, attempts, rail)
                 retryable = absent and code in safe and n <= max_retries and (self.clock.now() - first_start).total_seconds() <= window
                 outcome = "failure" if retryable else "unknown"
-                rec = self._record(wheel_id, det, rail, info.adapter_id, n, key, request_hash, code, outcome, None, started, retry_of)
+                rec = self._record(wheel_id, det, rail, info.adapter_id, n, key, request_hash, code, outcome, None, started, retry_of,
+                                   ceiling=ceiling)
                 attempts.append(rec)
                 if retryable:
                     retry_of = rec["attempt_id"]
@@ -137,7 +149,7 @@ class Executor:
             outcome = info.outcomes.get(res.status, "unknown")
             decline = res.decline_code if outcome == "failure" else None
             attempts.append(self._record(wheel_id, det, rail, info.adapter_id, n, key, request_hash, res.status, outcome,
-                                         res.merchant_order_ref, started, retry_of, decline))
+                                         res.merchant_order_ref, started, retry_of, decline, ceiling))
             order = adapter.get_order(res.merchant_order_ref) if res.merchant_order_ref else None
             result = self._result(outcome, order, attempts, rail)
             result.handoff, result.decline_code = res.handoff, decline

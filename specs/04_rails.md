@@ -46,6 +46,19 @@ On a mandate rail (`authentication = human_at_setup`, e.g. an Open Banking varia
 
 A mandate revoked at the bank **closes that rail for that merchant**. It never suspends a spoke or changes a rule: only the payer changes their own authority (`01` §5). Proposals already awaiting the payer are refused at Stage 2, which re-runs with fresh facts.
 
+### 1.2 Mandate rails that bind no amount: the ceiling (added 30 Nov 2026)
+
+On a mandate rail with `amount_binding = not_bound` (e.g. Open Banking VRP), the payee's side starts each payment and the bank checks it only against the mandate, so a change between Stage 2 and placement can move money within the mandate. This **narrows** that window; it does not close it.
+
+1. **The ceiling.** Every placement passes `amount_ceiling`: the amount this decision held, i.e. the approved total, or a silent repeat's worst case within its signed `instruction.price_tolerance`. It is written on each `ExecutionAttempt`.
+2. **The guarantee.** An adapter declares `honours_amount_ceiling` when its `place()` refuses to charge above the ceiling (or in another currency). It then declines with `amount_above_ceiling` and creates no order; the hold is released and a `near_miss` is recorded (`caught_at = placement`, `caught_by = adapter`). The contract tests (`packages/adapters/tests/test_contract.py`) must pass for any adapter that declares it.
+3. **Silence needs the guarantee.** On a `human_at_setup` + `not_bound` rail, `silent_with_notice` is allowed only when the verified fact `merchant.honours_amount_ceiling` is true (`02` step 6, reason `rail:<id>:unbound_mandate`). The executor refuses a silent payment on such a rail through an adapter without it.
+
+**What it does not cover.**
+- The guarantee is the integration's own claim. An adapter that declares it and breaks it can land one charge above the ceiling. Reconciliation opens an `overcapture` straight after, and an open overcapture forces taps on that spoke (`05` §5).
+- A ceiling bounds the amount, not the content. A substituted item or changed order at the same or lower price is still caught only by reconciliation (`item_mismatch`).
+- The full fix is to start the payment from the payer's side for exactly the approved amount, which needs the host to act as, or through, a regulated payment initiator.
+
 ---
 
 ## 2. Choosing the rail
@@ -106,3 +119,4 @@ After the core specs are implemented and verified:
 | D4 | `ExecutionAttempt`; prove no order before retry; never auto-switch |
 | D5 | Rail profiles declare `amount_binding`; the check-to-placement gap on `not_bound` rails is closed by mandatory post-execution reconciliation, and stated in evidence (approved 9 Oct) |
 | D6 | The payer's bank is a second authority on mandate rails: its reports are recorded and only block; a mandate decline is a near miss; a bank-side revoke closes the rail, never the spoke (30 Nov 2026, pending review) |
+| D7 | Mandate rails that bind no amount carry a per-placement ceiling; silence only through an adapter that honours it; narrows, does not close, the check-to-placement gap (30 Nov 2026, pending review) |

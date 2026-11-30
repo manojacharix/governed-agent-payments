@@ -200,3 +200,46 @@ def test_success_captures_what_was_actually_charged(ex, ledger):
     out = mif.capture(WHEEL, det.determination_id, res.charged, Signal("merchant", res.merchant_order_ref))
     assert out == {"overcaptured": 700}
     assert replay(ledger, WHEEL).accounts[(WHEEL, "INR", "2026-10")].spent == approved.amount_minor + 700
+
+
+# --- the amount ceiling on rails that bind no amount (04 §1.2) ----------------------------------------------
+
+def _vrp():
+    return RailProfile("in:upi_intent", "human_at_setup", "not_bound", ("explicit_tap", "silent_with_notice"))
+
+
+def _cart_total(m):
+    return m.get_cart("cart-1").total  # what the payer was shown: the authorised amount
+
+
+def test_an_adapter_that_honours_the_ceiling_refuses_to_charge_more_and_creates_no_order(ex):
+    from gap_adapters.interface import CEILING_DECLINE
+    det, _ = authorised("in:upi_intent")
+    m = merchant("b", script=["overcharge:1"], honours_ceiling=True)
+    res = ex.execute(WHEEL, det, "cart-1", "dst_home", UPI, m, PAYER, ceiling=_cart_total(m))
+    assert res.outcome == "failure" and res.decline_code == CEILING_DECLINE and m.orders_for_cart("cart-1") == []
+    assert res.attempts[-1]["amount_ceiling"] == _cart_total(m).to_json()
+
+
+def test_at_the_ceiling_the_order_is_placed(ex):
+    det, _ = authorised("in:upi_intent")
+    m = merchant("b", honours_ceiling=True)
+    res = ex.execute(WHEEL, det, "cart-1", "dst_home", UPI, m, PAYER, ceiling=_cart_total(m))
+    assert res.outcome == "success" and len(m.orders_for_cart("cart-1")) == 1
+
+
+def test_an_adapter_without_the_guarantee_still_overcharges_so_reconciliation_stays_the_backstop(ex):
+    det, _ = authorised("in:upi_intent")
+    m = merchant("b", script=["overcharge:500"])
+    res = ex.execute(WHEEL, det, "cart-1", "dst_home", _vrp(), m, PAYER, ceiling=_cart_total(m))
+    assert res.outcome == "success" and res.charged.amount_minor == _cart_total(m).amount_minor + 500 and res.needs_reconciliation
+
+
+def test_a_silent_payment_on_an_unbound_mandate_rail_needs_an_adapter_that_honours_the_ceiling(ex):
+    from dataclasses import replace
+    det, _ = authorised("in:upi_intent")
+    det = replace(det, approval_mode="silent_with_notice")
+    m = merchant("b")
+    with pytest.raises(ExecutionRefused, match="binds no amount"):
+        ex.execute(WHEEL, det, "cart-1", "dst_home", _vrp(), m, Authorisation("standing_instruction"), ceiling=_cart_total(m))
+    assert m.place_calls == 0
