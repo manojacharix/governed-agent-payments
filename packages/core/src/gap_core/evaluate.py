@@ -507,6 +507,12 @@ def _approval_mode(inp: EvaluationInput, chain: list[Spoke], rail: RailProfile |
     reasons = list(ctx.tap_reasons)
     if rail is None or "silent_with_notice" not in rail.approval_modes:
         reasons.append(f"rail:{rail.rail_id}" if rail else "rail:none")
+    elif rail.authentication == "human_at_setup" and rail.amount_binding == "not_bound":
+        # A mandate rail binds no amount, so silence is only safe through an adapter that refuses to charge more than
+        # was authorised (04 §1.2). Permissive, so verified facts only.
+        f = inp.facts.get("merchant.honours_amount_ceiling", verified_only=True)
+        if f is None or f.value is not True:
+            reasons.append(f"rail:{rail.rail_id}:unbound_mandate")
     worst = _worst_case(spoke, inp.proposal.body.total)
     cap = inp.params.silent_max_amount
     if cap is None or not _le(worst, cap):

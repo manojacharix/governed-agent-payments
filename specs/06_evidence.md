@@ -83,7 +83,7 @@ A **near miss** is a payment that passed at least one checkpoint and was stopped
 ```
 near_miss_id (nmi_), proposal_id, determination_id (the decision that caught it), spoke_id,
 passed [evaluation | payer_approval | payer_override | notice | authorisation],
-caught_at (authorisation | notice | execution_guard | rail), caught_by (layer | payer | rail),
+caught_at (authorisation | notice | execution_guard | placement | rail), caught_by (layer | payer | adapter | rail),
 reasons [rule_id or decline code], detail?, recorded_at
 ```
 
@@ -92,6 +92,7 @@ reasons [rule_id or decline code], detail?, recorded_at
 | `authorisation` | Stage 2 refused after the payer approved or the notice ran: drift, a revoked mandate, a cap reached meanwhile |
 | `notice` | The payer declined a silent repeat during its notice |
 | `execution_guard` | The executor's guards refused after authorisation (`04` §3) |
+| `placement` | An adapter that honours the ceiling refused to charge more than was authorised (`04` §1.2) |
 | `rail` | The payer's bank declined for a mandate reason (`04` §1.1) |
 
 A refusal at Stage 1 is an ordinary refusal, not a near miss. Near misses are disclosed to the payer and the regulator by default, never to the operator, merchant or rail. The review queue lists near misses and Determinations carrying `observations` (`02` §2).

@@ -16,6 +16,7 @@ OUTCOMES = ("success", "failure", "unknown", "awaiting_payer")
 # these codes means the layer allowed a payment the payer's bank would not: a near miss, recorded as one.
 MANDATE_DECLINES = {"mandate_limit_exceeded": "active", "mandate_revoked": "revoked", "mandate_expired": "expired",
                     "mandate_suspended": "suspended"}  # {decline code: the mandate status it reveals}
+CEILING_DECLINE = "amount_above_ceiling"  # an adapter that honours amount_ceiling refused a larger charge (04 §1.2)
 
 
 @dataclass(frozen=True)
@@ -36,6 +37,9 @@ class AdapterInfo:
     honours_idempotency: bool  # does place() with the same key return the same order?
     history_coverage: Coverage
     outcomes: dict  # {merchant status: success | failure | unknown | awaiting_payer}
+    # Does place() refuse to charge more than amount_ceiling? Required for silent payments on a mandate rail whose
+    # amount is not bound at the rail (04 §1.2). Declared by the integration and checked by the contract tests.
+    honours_amount_ceiling: bool = False
 
 
 @dataclass(frozen=True)
@@ -92,7 +96,8 @@ class MerchantAdapter(Protocol):
     def describe(self) -> AdapterInfo: ...
     def get_cart(self, cart_ref: str) -> CartView: ...
     def get_item_attributes(self, item_ids: list[str]) -> dict: ...
-    def place(self, cart_ref: str, rail_id: str, idempotency_key: str, destination_ref: str) -> PlaceResult: ...
+    def place(self, cart_ref: str, rail_id: str, idempotency_key: str, destination_ref: str,
+              amount_ceiling: Money | None = None) -> PlaceResult: ...
     def get_order(self, merchant_order_ref: str) -> OrderView: ...
     def list_orders(self, since: datetime) -> tuple[list[OrderView], Coverage]: ...
     def cancel(self, merchant_order_ref: str) -> str: ...

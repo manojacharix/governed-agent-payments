@@ -6,7 +6,7 @@
 
 | Rail | authentication | Notes |
 |---|---|---|
-| Open Banking VRP | human_at_setup (mandate) | Max per payment, per period, expiry; revocable at the bank. Closest national construct to a spoke [M]. The bank's status and limits reach the layer as `rail_mandate` reports, and a revoke at the bank closes the rail for that merchant (`specs/04_rails.md` §1.1). A cart change between authorisation and placement is still caught only by reconciliation (`amount_binding: not_bound`) |
+| Open Banking VRP | human_at_setup (mandate) | Max per payment, per period, expiry; revocable at the bank. Closest national construct to a spoke [M]. The bank's status and limits reach the layer as `rail_mandate` reports, and a revoke at the bank closes the rail for that merchant (`specs/04_rails.md` §1.1). The approved amount travels to the adapter as a ceiling, and silent payments need an adapter that honours it (`specs/04_rails.md` §1.2). That narrows the check-to-placement gap: a substitution at the same or lower price is still caught only by reconciliation (`amount_binding: not_bound`) |
 | Cards | SCA, with exemptions (low value, merchant-initiated under mandate) [M] | Dispute route: chargeback |
 | Faster Payments | human_per_payment | APP fraud reimbursement rules [M] |
 

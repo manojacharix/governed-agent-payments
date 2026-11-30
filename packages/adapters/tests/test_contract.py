@@ -80,3 +80,36 @@ def test_the_two_shapes_really_differ():
     assert not ia.history_coverage.complete and ib.history_coverage.complete
     assert not ia.supports_cancel and ib.supports_cancel
     assert set(ia.outcomes) != set(ib.outcomes)
+
+
+# --- the amount ceiling (04 §1.2) ---------------------------------------------------------------------------
+# An adapter that declares honours_amount_ceiling must pass these before it may carry silent payments on a
+# mandate rail that binds no amount. The flag is the integration's own claim: these tests are what back it.
+
+@pytest.fixture(params=["a", "b"])
+def honouring(request):
+    m = FakeMerchant(request.param, FixedClock(T0), honours_ceiling=True)
+    m.add_cart("cart-1", LINES, (Fee("delivery", Money(3000, "INR")),))
+    return m
+
+
+@pytest.mark.parametrize("over", [1, 700])
+def test_an_adapter_claiming_the_ceiling_never_charges_above_it(honouring, over):
+    from gap_adapters.interface import CEILING_DECLINE
+    assert honouring.describe().honours_amount_ceiling
+    rail = honouring.describe().rails_offered[0]
+    honouring.script = [f"overcharge:{over}"]
+    res = honouring.place("cart-1", rail, "k-1", "dst_home", amount_ceiling=honouring.get_cart("cart-1").total)
+    assert res.decline_code == CEILING_DECLINE and honouring.orders_for_cart("cart-1") == []
+
+
+def test_an_adapter_claiming_the_ceiling_refuses_a_ceiling_in_another_currency(honouring):
+    rail = honouring.describe().rails_offered[0]
+    res = honouring.place("cart-1", rail, "k-1", "dst_home", amount_ceiling=Money(10**9, "GBP"))
+    assert res.decline_code is not None and honouring.orders_for_cart("cart-1") == []
+
+
+def test_an_adapter_claiming_the_ceiling_places_at_exactly_the_ceiling(honouring):
+    rail = honouring.describe().rails_offered[0]
+    res = honouring.place("cart-1", rail, "k-1", "dst_home", amount_ceiling=honouring.get_cart("cart-1").total)
+    assert res.decline_code is None and len(honouring.orders_for_cart("cart-1")) == 1

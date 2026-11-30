@@ -8,6 +8,10 @@ fake-b: immediate placement, one flat fee, ignores idempotency keys (a blind ret
 Both take a script of behaviours for place(): "ok", "timeout_after_create", "timeout_before_create",
 "decline", "decline:<code>" (a decline with the rail's reason), "overcharge:<minor units>", "error:<CODE>" (raised before creating), "error_after_create:<CODE>",
 "processing" (an unknown status), "substitute" (delivers a different item than approved).
+
+honours_ceiling=True makes either fake honour place(amount_ceiling=...): a charge above the ceiling is declined with
+CEILING_DECLINE and no order is created (04 §1.2). Off by default, so the fakes still show what an adapter without
+the guarantee does.
 """
 
 from __future__ import annotations
@@ -22,7 +26,7 @@ from gap_core.proposal import CartLine, Fee
 
 from gap_core.proposal import content_hash
 
-from .interface import AdapterInfo, CartView, Coverage, MerchantError, MerchantTimeout, OrderView, PlaceResult, RefundView
+from .interface import CEILING_DECLINE, AdapterInfo, CartView, Coverage, MerchantError, MerchantTimeout, OrderView, PlaceResult, RefundView
 
 
 @dataclass
@@ -35,10 +39,11 @@ class _Cart:
 
 class FakeMerchant:
     def __init__(self, shape: str, clock: Clock, *, script: list[str] | None = None, history_last_n: int | None = None,
-                 currency: str = "INR", merchant_ref: str = "mrc_shop") -> None:
+                 currency: str = "INR", merchant_ref: str = "mrc_shop", honours_ceiling: bool = False) -> None:
         if shape not in ("a", "b"):
             raise ValueError("shape is 'a' or 'b'")
         self.shape, self.clock, self.currency, self.merchant_ref = shape, clock, currency, merchant_ref
+        self.honours_ceiling = honours_ceiling
         self.script = list(script or [])
         self.history_last_n = history_last_n if shape == "a" and history_last_n is None else history_last_n
         if shape == "a" and history_last_n is None:
@@ -71,6 +76,9 @@ class FakeMerchant:
     # --- the adapter interface ------------------------------------------------------
 
     def describe(self) -> AdapterInfo:
+        return replace(self._describe(), honours_amount_ceiling=self.honours_ceiling)
+
+    def _describe(self) -> AdapterInfo:
         if self.shape == "a":
             return AdapterInfo(
                 "fake-a", "1", ("in:upi_intent", "in:merchant_wallet", "in:cash_on_delivery"), False, True,
@@ -102,7 +110,8 @@ class FakeMerchant:
         self.orders[ref] = o
         return o
 
-    def place(self, cart_ref: str, rail_id: str, idempotency_key: str, destination_ref: str) -> PlaceResult:
+    def place(self, cart_ref: str, rail_id: str, idempotency_key: str, destination_ref: str,
+              amount_ceiling: Money | None = None) -> PlaceResult:
         self.place_calls += 1
         if rail_id not in self.describe().rails_offered:
             raise MerchantError("RAIL_NOT_OFFERED")
@@ -123,6 +132,10 @@ class FakeMerchant:
             o = self._create(cart_ref, idempotency_key, "PROCESSING" if self.shape == "a" else "processing")
             return PlaceResult(o.status, o.merchant_order_ref)
         extra = int(step.split(":", 1)[1]) if step.startswith("overcharge:") else 0
+        if self.honours_ceiling and amount_ceiling is not None:
+            charge = self.get_cart(cart_ref).total.amount_minor + extra
+            if amount_ceiling.currency != self.currency or charge > amount_ceiling.amount_minor:
+                return PlaceResult("FAILED" if self.shape == "a" else "error", decline_code=CEILING_DECLINE)
         o = self._create(cart_ref, idempotency_key, ok_status, extra, substitute=step == "substitute")
         if step == "timeout_after_create":
             raise MerchantTimeout()
